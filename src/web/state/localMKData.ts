@@ -6,6 +6,7 @@ import type {
     FansLevelLimitItem,
     CombinationRuleListItem,
 } from "@/types/storage";
+import type {CustomRuleItem} from "@/types/customRule.ts";
 
 /** 获取是否只对首页屏蔽 */
 const getBOnlyTheHomepageIsBlocked = (): boolean => {
@@ -200,6 +201,38 @@ export const isLocalhostPageAutomaticallyOpenTheMainPanelGm = (): boolean => {
 /** 获取评论字数限制，默认-1不限制 */
 const getCommentWordLimitVal = (): number => {
     return GM_getValue('comment_word_limit', -1)
+}
+
+/** 评论字数限制方向：max=超过阈值屏蔽，min=低于阈值屏蔽。旧数据无该键时按 max 处理 */
+export const getCommentWordLimitTypeGm = (): 'max' | 'min' => {
+    const value: unknown = GM_getValue('comment_word_limit_type', 'max')
+    return value === 'min' ? 'min' : 'max'
+}
+
+/**
+ * 是否启用评论字数限制。
+ *
+ * 默认值由阈值推导（阈值 ≥3 视为开启），兼容 v1.0 只有阈值没有开关的存量配置；
+ * 用户显式关掉后该键落盘为 false，不再随阈值变化。
+ */
+export const isEnableCommentWordLimitGm = (): boolean => {
+    return GM_getValue<boolean>('is_enable_comment_word_limit_gm', getCommentWordLimitVal() >= 3) === true
+}
+
+/**
+ * 获取高级自定义规则列表。
+ *
+ * 不在这里规范化：引擎对未知字段/非法操作符一律按不命中处理，
+ * 坏规则至多失效，不会让整页屏蔽链路抛错。
+ */
+export const getCustomRuleListGm = (): CustomRuleItem[] => {
+    const value: unknown = GM_getValue('custom_rule_list_gm', [])
+    return Array.isArray(value) ? value as CustomRuleItem[] : []
+}
+
+/** 是否启用高级自定义规则 */
+export const isCustomRuleEnabledGm = (): boolean => {
+    return GM_getValue<boolean>('is_custom_rule_enabled_gm', true) === true
 }
 
 /** 获取替换词数组 */
@@ -572,6 +605,10 @@ export default {
     isDelPlayerEndingPanel,
     getTimeRangeMaskingArr,
     getCommentWordLimitVal,
+    getCommentWordLimitTypeGm,
+    isEnableCommentWordLimitGm,
+    getCustomRuleListGm,
+    isCustomRuleEnabledGm,
     /** 是否隐藏添加稍后再看按钮 */
     isHideAddSeeLater(): boolean {
         return GM_getValue('is_hide_add_see_later', false)

@@ -59,7 +59,8 @@ const startShielding = async () => {
                 shielding.addTopicDetailVideoBlockButton({data, maskingFunc: startShielding})
             })
         } else {
-            if (await comments_shielding.shieldingCommentAsync(data)) continue;
+            // 动态话题正文不是评论，字数规则会误伤，跳过
+            if (await comments_shielding.shieldingCommentAsync(data, {skipWordLimit: true})) continue;
             shielding.addTopicDetailContentsBlockButton({data, maskingFunc: startShielding});
         }
     }

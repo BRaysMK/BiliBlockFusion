@@ -3,6 +3,7 @@ import elUtil from "../../core/util/elUtil.ts";
 import comments_shielding from "../../domain/shielding/comments.ts";
 import {eventEmitter} from "@/core/EventEmitter.ts";
 import {sendShieldLog} from "@/core/shieldLog.ts";
+import {applyCommentMark} from "../../domain/shielding/mark.ts";
 
 const getDataList = () => {
     return elUtil.findElements(".reply-list>.interaction-item,.at-list>.interaction-item").then(elList => {
@@ -40,14 +41,19 @@ export default {
     userListInsertionButton() {
         getDataList().then(list => {
             for (const v of list) {
-                const res = comments_shielding.shieldingComment(v);
-                const {state, type, matching} = res;
-                if (state) {
+                // 私信/回复列表是纯文本，不是评论，字数规则会误伤短消息
+                const res = comments_shielding.shieldingComment(v, {skipWordLimit: true});
+                const {state, type, matching, action} = res;
+                // 「保留硬核会员」state=true 但语义是保留，不能删
+                if (state && type !== '保留硬核会员') {
                     v.el.remove();
                     // 只取安全字段用于日志快照，避免深拷贝含 DOM/Vue 结构的完整数据导致卡死
                     const safeData = {name: v.name, uid: v.uid, content: v.content};
                     sendShieldLog({source: "DOM层过滤", ruleType: type ?? "评论规则", matching, objectType: "评论", data: safeData, original: safeData})
                 } else {
+                    if (action === 'mark') {
+                        applyCommentMark(v, String(matching ?? ''));
+                    }
                     eventEmitter.send('评论添加屏蔽按钮', v)
                 }
             }

@@ -12,6 +12,7 @@ import aiRuleUtil from '@/core/util/aiRuleUtil.ts';
 import {copyText} from '@/core/util/clipboardUtil.ts';
 import defUtil, {saveTextAsFile} from '@/core/util/defUtil.ts';
 import {eventEmitter} from '@/core/EventEmitter.ts';
+import {invalidateCustomRuleCache} from '@/domain/shielding/customRules.ts';
 import type {AiRuleChange, AiRulePlan} from '@/types/aiRule.ts';
 
 const requirement = ref('');
@@ -131,6 +132,8 @@ const applyBut = async (): Promise<void> => {
     pasteContent.value = '';
 
     // 规则信息页与各页面的屏蔽结果都需要跟着刷新
+    // 自定义规则引擎有 1 秒缓存，AI 可能刚改过 custom_rule_list_gm
+    invalidateCustomRuleCache();
     eventEmitter.send('刷新规则信息');
     eventEmitter.send('通知屏蔽');
 
@@ -184,6 +187,7 @@ const undoBut = async (): Promise<void> => {
         return;
     }
     lastBackup.value = null;
+    invalidateCustomRuleCache();
     eventEmitter.send('刷新规则信息');
     eventEmitter.send('通知屏蔽');
     ElNotification({title: '', message: '已撤销上次应用', type: 'success', position: 'bottom-right'});

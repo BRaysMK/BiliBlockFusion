@@ -61,11 +61,12 @@ const fetchGetVideoInfo = async (bvId: string): Promise<FetchVideoInfoResult> =>
                 coin,
                 share,
                 like
-            },
+            } = {},
             argue_info: {
                 argue_msg
-            },
-        }, Card: {
+            } = {},
+        } = {},
+        Card: {
             follower,
             like_num,
             archive_count,
@@ -76,7 +77,7 @@ const fetchGetVideoInfo = async (bvId: string): Promise<FetchVideoInfoResult> =>
                 name,
                 sex, level_info: {
                     current_level
-                },
+                } = {},
                 pendant,
                 nameplate,
                 Official,
@@ -84,10 +85,10 @@ const fetchGetVideoInfo = async (bvId: string): Promise<FetchVideoInfoResult> =>
                 vip,
                 sign,
                 is_senior_member
-            }
-        }, Tags,
+            } = {}
+        } = {}, Tags = [],
         participle
-    } = data
+    } = data ?? {}
 
     const videoInfo: VideoInfo = {
         staff,
@@ -131,7 +132,8 @@ const fetchGetVideoInfo = async (bvId: string): Promise<FetchVideoInfoResult> =>
         is_senior_member
     }
     let tags: string[] = []
-    for (let tag of Tags) {
+    // Tags 缺失时不能直接 for..of：接口降级返回非数组会抛错并中断整条异步屏蔽链
+    for (let tag of (Array.isArray(Tags) ? Tags : [])) {
         tags.push(tag['tag_name'])
     }
     tags.unshift(tname, tname_v2)

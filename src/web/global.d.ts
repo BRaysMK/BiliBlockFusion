@@ -13,6 +13,8 @@ declare global {
     interface Element {
         __vue__?: any
         __data?: any
+        /** 评论操作条组件（bili-comment-action-buttons-renderer）自带的点赞数 */
+        __likeCount?: number
         href?: string
         src?: string
         title?: string

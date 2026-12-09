@@ -21,6 +21,8 @@ import localMKData, {
     isVideosInFeaturedCommentsBlockedGm
 } from "../../state/localMKData.ts";
 import {createOverlay, removeGridItem} from "./overlay.ts";
+import {evaluateCustomRules, type CustomOutcome} from "./customRules.ts";
+import {applyVideoMark, removeVideoMark} from "./mark.ts";
 import ruleKeyListData from "../../config/ruleKeyListData.ts";
 import shielding, {
     asyncBlockAvatarPendant,
@@ -193,7 +195,19 @@ const asyncBlockArgueMsgContent = async (argueMsg: string | undefined): Promise<
 /** 响应层可用的基础视频字段，不依赖页面DOM */
 type SyncVideoData = Pick<VideoData, 'title' | 'name'> & Partial<Pick<VideoData, 'uid' | 'nDuration' | 'nBulletChat' | 'nPlayCount' | 'bv'>>;
 
-/** 同步视频屏蔽核心流程：依次检查uid/name、标题、bv号、时长、弹幕数、播放量；uid白名单命中直接放行 */
+/** 把卡片字段映射成规则字段名；缺失值不放进对象，避免被 != 或 allow 误判 */
+const buildSyncRuleData = (videoData: SyncVideoData): Record<string, unknown> => {
+    const {title, uid = -1, name, nDuration = -1, nBulletChat = -1, nPlayCount = -1, bv = null} = videoData;
+    const data: Record<string, unknown> = {videoTitle: title, upName: name};
+    if (uid !== -1) data.upUid = uid;
+    if (bv !== null && bv !== '') data.bv = bv;
+    if (nDuration !== -1) data.duration = nDuration;
+    if (nBulletChat !== -1) data.danmakuCount = nBulletChat;
+    if (nPlayCount !== -1) data.playCount = nPlayCount;
+    return data;
+};
+
+/** 同步视频屏蔽核心流程：uid白名单 → 内置 uid/name → 仅生效UID早退 → 自定义规则 → 内置标题/bv/时长/弹幕/播放量 */
 export const shieldingVideo = (videoData: SyncVideoData): BlockResult => {
     const {
         title, uid = -1,
@@ -202,9 +216,16 @@ export const shieldingVideo = (videoData: SyncVideoData): BlockResult => {
         bv = null
     } = videoData;
     if (uid !== -1 && blockCheckWhiteUserUid(uid)) return returnTempVal;
+    // 「仅生效UID屏蔽」是模式开关而非规则：开启时只按 uid/name 判，自定义规则也不参与
+    if (isEffectiveUIDShieldingOnlyVideo()) return returnTempVal;
+    // 自定义规则先于全部内置规则求值：allow 要能压过 uid/name、标题、bv 等内置屏蔽
+    const custom = evaluateCustomRules('video', 'sync', buildSyncRuleData(videoData));
+    if (custom.decision === 'allow') return {state: false, action: 'allow'}
+    if (custom.decision === 'block') {
+        return {state: true, type: '自定义规则', matching: custom.ruleName}
+    }
     let returnVal = blockUserUidAndName(uid, name);
     if (returnVal.state) return returnVal;
-    if (isEffectiveUIDShieldingOnlyVideo()) return returnTempVal;
     returnVal = blockVideoOrOtherTitle(title)
     if (returnVal.state) return returnVal;
     returnVal = blockVideoBV(bv)
@@ -215,6 +236,10 @@ export const shieldingVideo = (videoData: SyncVideoData): BlockResult => {
     if (returnVal.state) return returnVal;
     returnVal = blockVideoPlayCount(nPlayCount)
     if (returnVal.state) return returnVal;
+    // 内置规则全未命中时才保留标记：屏蔽优先于标记
+    if (custom.decision === 'mark') {
+        return {state: false, action: 'mark', type: '自定义标记', matching: custom.label ?? custom.ruleName}
+    }
     return returnTempVal;
 }
 
@@ -255,11 +280,22 @@ const shieldingVideoDecorated = async (videoData: VideoData, method: string = "r
     if (el.style.display === "none") return promiseResolve;
     // 已完整处理过 → 跳过，避免重复跑规则与请求
     if (bv !== '-1' && processedBVs.has(bv)) return promiseReject;
-    const {state, type, matching = null} = shieldingVideo(videoData);
+    const {state, type, matching = null, action} = shieldingVideo(videoData);
     if (state) {
         addProcessedBV(bv);
         eventEmitter.send('event-屏蔽视频元素', {res: {state, type, matching}, method, videoData})
         return promiseResolve;
+    }
+    if (action === 'allow') {
+        removeVideoMark(el);
+        addProcessedBV(bv);
+        // 仍走 reject：调用方据此挂屏蔽按钮，放行不等于禁止用户手动屏蔽
+        return promiseReject;
+    }
+    // 同步阶段就能判定的标记先画上去；深度阶段若 allow 会把它移除。
+    // 这里不 return，卡片仍需走异步深度检查
+    if (action === 'mark' && matching !== null) {
+        applyVideoMark(el, String(matching));
     }
     if (bv === '-1') return promiseReject;
     // 同一 BV 正在异步处理中 → 跳过，防止并发重复请求
@@ -270,23 +306,25 @@ const shieldingVideoDecorated = async (videoData: VideoData, method: string = "r
 
 /** 异步获取视频详细信息并进行深度屏蔽检查，优先从缓存读取，未命中时通过网络请求获取 */
 eventEmitter.on('event:检查其他视频参数', async (videoData: VideoData, method: string) => {
+    // 注意：emit 会丢弃监听器的返回值，这里返回已拒绝的 Promise 只会变成每次未命中
+    // （最常见路径）都刷一条 unhandledRejection，所以统一用 resolve 收尾。
     const {bv = "-1"} = videoData;
     const bvStr = bv ?? '';
     // 并发保护：同一 BV 只允许一个异步链路在跑
-    if (processingBVs.has(bvStr)) return promiseReject;
+    if (processingBVs.has(bvStr)) return;
     processingBVs.add(bvStr);
     try {
         let videoRes = await videoCacheManager.find(bvStr);
         if (videoRes === null) {
             const disableNetRequestsBvVideoInfo = localMKData.isDisableNetRequestsBvVideoInfo();
             if (disableNetRequestsBvVideoInfo) {
-                return promiseReject;
+                return;
             } else {
                 const httpRes = await bvRequestQueue.videoInfoRequestQueue.addBv(bvStr)
                 const {msg, data} = httpRes
                 if (!httpRes.state) {
                     console.warn('获取视频信息失败:' + msg);
-                    return promiseReject;
+                    return;
                 }
                 videoRes = data as any
                 if ((await bvDexie.addVideoData(bvStr, data as any))) {
@@ -297,13 +335,22 @@ eventEmitter.on('event:检查其他视频参数', async (videoData: VideoData, m
         }
         const verificationIns = await shieldingOtherVideoParameter(videoRes as any, videoData);
         if (verificationIns.state) {
+            // 深度阶段命中屏蔽：同步阶段画的标记必须撤掉，否则删卡前会先闪一下角标
+            removeVideoMark(videoData.el);
             addProcessedBV(bvStr);
             eventEmitter.send('event-屏蔽视频元素', {res: verificationIns, method, videoData})
-            return promiseResolve;
+            return;
+        }
+        if (verificationIns.action === 'allow') {
+            removeVideoMark(videoData.el);
+            addProcessedBV(bvStr);
+            return;
+        }
+        if (verificationIns.action === 'mark') {
+            applyVideoMark(videoData.el, String(verificationIns.matching ?? ''));
         }
         // 未命中任何规则也记录，避免下一轮重复走异步链路
         addProcessedBV(bvStr);
-        return promiseReject;
     } finally {
         processingBVs.delete(bvStr);
     }
@@ -356,16 +403,67 @@ eventEmitter.on('event-屏蔽视频元素', ({res, method = "remove", videoData}
     })
 })
 
+const VIP_TYPE_TEXT: Record<number, string> = {0: '无', 1: '月大会员', 2: '年度及以上大会员'};
+const COPYRIGHT_TEXT: Record<number, string> = {1: '原创', 2: '转载'};
+
+/** 深度阶段字段：合并接口详情与卡片数据，缺失值一律不放入对象 */
+const buildDeepRuleData = (result: VideoShieldData, videoData: VideoData): Record<string, unknown> => {
+    const {tags = [], userInfo, videoInfo} = result;
+    const data: Record<string, unknown> = buildSyncRuleData(videoData);
+    const put = (key: string, value: unknown): void => {
+        if (value === undefined || value === null || value === '') return;
+        if (typeof value === 'number' && !Number.isFinite(value)) return;
+        if (Array.isArray(value) && value.length === 0) return;
+        data[key] = value;
+    };
+    put('tags', tags);
+    put('staffNames', Array.isArray(videoInfo.staff) ? videoInfo.staff.map((item: any) => item.name) : undefined);
+    put('videoDesc', videoInfo.desc);
+    put('authorSignature', userInfo.sign);
+    put('avatarPendant', userInfo.pendant?.name);
+    put('argueMsg', videoInfo.argue_msg);
+    put('userLevel', userInfo.current_level);
+    put('follower', userInfo.follower);
+    put('archiveCount', userInfo.archive_count);
+    put('pubdate', videoInfo.pubdate);
+    put('sex', userInfo.sex);
+    put('userVip', VIP_TYPE_TEXT[videoInfo.vip?.type ?? userInfo.vip?.type]);
+    put('copyright', COPYRIGHT_TEXT[videoInfo.copyright!]);
+    put('isUpowerExclusive', videoInfo.is_upower_exclusive);
+    put('following', videoInfo.following);
+    put('isSeniorMember', userInfo.is_senior_member);
+    put('like', videoInfo.like);
+    put('view', videoInfo.view);
+    put('danmaku', videoInfo.danmaku);
+    put('reply', videoInfo.reply);
+    put('favorite', videoInfo.favorite);
+    put('coin', videoInfo.coin);
+    put('share', videoInfo.share);
+    return data;
+};
+
 /** 异步深度视频屏蔽链：通过API获取的完整视频/用户信息，依次执行所有屏蔽检查的promise链 */
 const shieldingOtherVideoParameter = async (result: VideoShieldData, videoData: VideoData): Promise<BlockResult> => {
     const {tags = [], userInfo, videoInfo} = result
     if (blockCheckWhiteUserUid(userInfo.uid)) return returnTempVal;
+    let customOutcome: CustomOutcome = {decision: null};
     return asyncBlockUserUidAndName(userInfo.uid, userInfo.name)
         .then(() => {
             if (!isEffectiveUIDShieldingOnlyVideo()) {
                 return
             }
             return Promise.reject({type: '中断', msg: '仅生效UID屏蔽(限视频)'});
+        })
+        .then(() => {
+            // 自定义规则紧随 uid/name 之后：allow 要能压过后面全部内置规则，
+            // 但 uid 白名单与「仅生效UID屏蔽」仍先行短路
+            customOutcome = evaluateCustomRules('video', 'deep', buildDeepRuleData(result, videoData));
+            if (customOutcome.decision === 'allow') {
+                return Promise.reject({state: false, action: 'allow'});
+            }
+            if (customOutcome.decision === 'block') {
+                return Promise.reject({state: true, type: '自定义规则', matching: customOutcome.ruleName});
+            }
         })
         .then(() => {
             if (tags.length === 0) return;
@@ -398,11 +496,13 @@ const shieldingOtherVideoParameter = async (result: VideoShieldData, videoData: 
         .then(() => asyncBlockVideoCoinLikesRatioRate(videoInfo.coin, videoInfo.like))
         .then(() => asyncBlockTimeRangeMasking(videoInfo.pubdate!))
         .then(() => asyncBlockVideoDesc(videoInfo?.desc!))
-        .then(() => asyncBlockSignature(videoInfo?.sign!))
+        // 签名在 userInfo 上；videoInfo.sign 永远 undefined，用户签名规则因此从未生效
+        .then(() => asyncBlockSignature(userInfo?.sign!))
         .then(() => asyncBlockAvatarPendant(userInfo?.pendant?.name))
-        .then(() => asyncBlockByLevel(userInfo?.current_level || -1))
+        // 等级 0 是合法值，不能用 || 兜底成 -1（会被当作「无数据」跳过）
+        .then(() => asyncBlockByLevel(userInfo?.current_level ?? -1))
         .then(() => asyncBlockGender(userInfo?.sex!))
-        .then(() => asyncBlockUserVip(userInfo.vip.type))
+        .then(() => asyncBlockUserVip(userInfo?.vip?.type))
         .then(() => asyncBlockUserVideoNumLimit(userInfo.archive_count!)).then(async () => {
             const videosInFeaturedCommentsBlockedVal = isVideosInFeaturedCommentsBlockedGm();
             const followers7DaysOnlyVideosBlockedVal = isFollowers7DaysOnlyVideosBlockedGm();
@@ -432,6 +532,15 @@ const shieldingOtherVideoParameter = async (result: VideoShieldData, videoData: 
             return combinationRulesShielding.asyncBlockCombinationRulePlan(mergeData as any)
         })
         .then(() => {
+            // 全部内置规则都未命中才交出标记结果；allow/block 已在链头短路
+            if (customOutcome.decision === 'mark') {
+                return {
+                    state: false,
+                    action: 'mark' as const,
+                    type: '自定义标记',
+                    matching: customOutcome.label ?? customOutcome.ruleName,
+                };
+            }
             return returnTempVal;
         })
         .catch((v: any) => {

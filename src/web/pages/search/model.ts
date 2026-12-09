@@ -1,5 +1,5 @@
 import elUtil from "../../core/util/elUtil.ts";
-import shielding from "../../domain/shielding/main.ts";
+import shielding, {blockCheckWhiteUserUid} from "../../domain/shielding/main.ts";
 import strFormatUtil from '../../core/util/strFormatUtil.ts'
 import ruleMatchingUtil from "../../core/util/ruleMatchingUtil.ts";
 import ruleKeyListData from "../../config/ruleKeyListData.ts";
@@ -201,22 +201,27 @@ const processingExactSearchVideoCardContent = async () => {
     const name = userNameEl.textContent.trim()
     const userUrl = userNameEl.href
     const uid = urlUtil.getUrlUID(userUrl ?? '')
-    if (ruleMatchingUtil.exactMatch(ruleKeyListData.getPreciseUidArr(), uid)) {
-        el.remove()
-        eventEmitter.send('打印信息', `根据精确uid匹配到用户${name}-【${uid}】`)
-        return
-    }
-    let fuzzyMatch = ruleMatchingUtil.fuzzyMatch(ruleKeyListData.getNameArr(), name);
-    if (fuzzyMatch) {
-        el.remove()
-        eventEmitter.send('打印信息', `根据模糊用户名【${fuzzyMatch}】匹配到用户${name}-【${uid}】`)
-        return
-    }
-    fuzzyMatch = ruleMatchingUtil.regexMatch(ruleKeyListData.getNameCanonical(), name)
-    if (fuzzyMatch) {
-        el.remove()
-        eventEmitter.send('打印信息', `根据正则用户名【${fuzzyMatch}】匹配到用户${name}-【${uid}】`)
-        return
+    // uid 白名单最高优：搜索卡片原先绕过白名单直接删，与其余入口行为不一致。
+    // 命中白名单时跳过所有屏蔽检查，但仍继续往下挂屏蔽按钮。
+    const isWhitelisted = uid !== -1 && blockCheckWhiteUserUid(uid);
+    if (!isWhitelisted) {
+        if (ruleMatchingUtil.exactMatch(ruleKeyListData.getPreciseUidArr(), uid)) {
+            el.remove()
+            eventEmitter.send('打印信息', `根据精确uid匹配到用户${name}-【${uid}】`)
+            return
+        }
+        const fuzzyMatch = ruleMatchingUtil.fuzzyMatch(ruleKeyListData.getNameArr(), name);
+        if (fuzzyMatch) {
+            el.remove()
+            eventEmitter.send('打印信息', `根据模糊用户名【${fuzzyMatch}】匹配到用户${name}-【${uid}】`)
+            return
+        }
+        const regexMatch = ruleMatchingUtil.regexMatch(ruleKeyListData.getNameCanonical(), name)
+        if (regexMatch) {
+            el.remove()
+            eventEmitter.send('打印信息', `根据正则用户名【${regexMatch}】匹配到用户${name}-【${uid}】`)
+            return
+        }
     }
     const insertionPositionEl = el.querySelector('.info-card.flex_start')
     shielding.addBlockButton({

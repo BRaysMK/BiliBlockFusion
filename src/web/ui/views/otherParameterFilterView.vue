@@ -34,7 +34,7 @@ const unitMap: Record<string, string> = {
                            :title="v.title"
                            :unit="unitMap[v.minInputKey] ?? ''"/>
   </SettingGroup>
-  <SettingGroup description="等级按 B 站用户等级 0–6 计算；评论字数低于 3 时不生效" title="等级与字数限制">
+  <SettingGroup description="等级按 B 站用户等级 0–6 计算；评论字数限制需先打开开关，再选「超过/低于」" title="等级与字数限制">
     <UserLevelFilteringView/>
     <commentWordLimitView/>
   </SettingGroup>

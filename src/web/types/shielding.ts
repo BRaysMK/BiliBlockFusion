@@ -8,6 +8,13 @@ export interface BlockResult {
     matching?: string | number | boolean;
     /** 附加说明消息 */
     msg?: string;
+    /**
+     * 自定义规则的非屏蔽动作。
+     *
+     * state=false 时：allow 表示强放行（压过所有内置规则）、mark 表示仅标记；
+     * 缺省表示普通未命中。block 不用该字段，state=true 即屏蔽。
+     */
+    action?: 'allow' | 'mark';
 }
 
 /** 屏蔽按钮相关数据 */

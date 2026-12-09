@@ -45,9 +45,28 @@ interface ResponseCommentData {
     dressUpId: number;
     collectionActId: number;
     decoratePic: string | null;
+    /** 接口 item.like；缺失时不写入，引用点赞数的规则按字段缺失处理 */
+    likeCount?: number;
 }
 
-const toCommentData = (item: any): ResponseCommentData | null => {
+/**
+ * 读取接口里的点赞数
+ *
+ * 不能写成 Number(item?.like)：Number(null)/Number('') 都是 0，会把缺失的字段
+ * 当成合法的 0 赞，让 commentLike 规则对没取到数据的评论误命中。
+ */
+const readLikeCount = (value: unknown): number | undefined => {
+    if (typeof value === 'number') {
+        return Number.isFinite(value) && value >= 0 ? value : undefined;
+    }
+    if (typeof value === 'string' && value.trim() !== '') {
+        const parsed = Number(value);
+        return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+    }
+    return undefined;
+};
+
+export const toCommentData = (item: any): ResponseCommentData | null => {
     const content = typeof item?.content?.message === "string" ? item.content.message : "";
     const uid = Number(item?.member?.mid);
     const name = typeof item?.member?.uname === "string" ? item.member.uname : "";
@@ -58,7 +77,7 @@ const toCommentData = (item: any): ResponseCommentData | null => {
     // 挂件数据映射装扮规则；收藏集 act_id 响应中不存在，保持 -1 使该规则跳过
     const pid = Number(item?.member?.pendant?.pid);
     const pendantImage = typeof item?.member?.pendant?.image === "string" ? item.member.pendant.image : null;
-    return {
+    const data: ResponseCommentData = {
         content,
         uid,
         name,
@@ -67,6 +86,10 @@ const toCommentData = (item: any): ResponseCommentData | null => {
         collectionActId: -1,
         decoratePic: pendantImage,
     };
+    // 响应层的屏蔽会把评论从 JSON 里删掉、DOM 层无从放行，所以放行规则依赖的点赞数必须在这里映射
+    const like = readLikeCount(item?.like);
+    if (like !== undefined) data.likeCount = like;
+    return data;
 };
 
 const getDecision = (entry: CommentFilterEntry): { blocked: boolean; type: string; matching: string; data: ResponseCommentData | null } => {

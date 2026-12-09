@@ -192,8 +192,8 @@ describe("AI 写入的规则键能被屏蔽逻辑读到", () => {
                 six: blockByLevelForVideo(6).state
             })
         );
-        // level=0 被短路（if (!level) return），其余按 [2,5] 闭区间
-        expect(result).toEqual({zero: false, one: true, two: false, five: false, six: true});
+        // 等级 0 是合法值，与其余等级一样按 [2,5] 闭区间判定
+        expect(result).toEqual({zero: true, one: true, two: false, five: false, six: true});
     });
 
     it("组合规则：标题正则 + tag 同时命中才屏蔽", async () => {

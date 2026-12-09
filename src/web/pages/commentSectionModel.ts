@@ -11,6 +11,7 @@ import {eventEmitter} from "../core/EventEmitter.ts";
 import {elEventEmitter} from "../core/elEventEmitter.ts";
 import comments_shielding from "../domain/shielding/comments.ts";
 import urlUtil from "../core/util/urlUtil.ts";
+import strFormatUtil from "../core/util/strFormatUtil.ts";
 import {valueCache} from "../core/cache/valueCache.ts";
 
 /** 新版评论区已加载的评论数据缓存（用于设置切换时重分发，避免依赖易卡住的网络重扫） */
@@ -324,6 +325,35 @@ const getAtMembers = (contentsEl: any): AtMemberInfo[] => {
 }
 
 /**
+ * 读取单条评论的点赞数
+ *
+ * action-buttons 组件自带的 __likeCount / __data.like 是渲染器的数据源，一定存在；
+ * 0 赞时 shadowRoot 里 #count 的文本是空串而不是 "0"，所以文本只作最后兜底。
+ * 三者都取不到返回 undefined（不写进规则数据）；不能返回 -1——负数会被当作有效值参与
+ * gt/gte，让未加载完的评论被误判成 0 赞。
+ */
+const getCommentLikeCount = (bodyEl: Element | null | undefined): number | undefined => {
+    if (!bodyEl) return undefined;
+    // 渲染器宿主（bili-comment-renderer / bili-comment-reply-renderer）在内容渲染前就拿到了完整
+    // 接口数据，__data.like 比 action-buttons 的 shadow DOM 更早可用；屏蔽扫描常常在组件水合完成前
+    // 就开始，若只读 __likeCount，首轮扫描会把高赞评论误当成「没有点赞数」而按等级删掉。
+    const host = bodyEl.getRootNode() as ShadowRoot | null;
+    const hostLike = host?.host?.__data?.like;
+    if (typeof hostLike === 'number' && Number.isFinite(hostLike) && hostLike >= 0) return hostLike;
+    const actionButtonsEl = bodyEl.querySelector('bili-comment-action-buttons-renderer');
+    if (!actionButtonsEl) return undefined;
+    const propValue = actionButtonsEl.__likeCount ?? actionButtonsEl.__data?.like;
+    if (typeof propValue === 'number' && Number.isFinite(propValue) && propValue >= 0) return propValue;
+    // 没有点赞按钮 ≠ 0 赞：渲染未完成/特殊形态时整块 #like 都可能不存在，此时按缺失处理
+    const likeEl = actionButtonsEl.shadowRoot?.querySelector('#like');
+    if (!likeEl) return undefined;
+    const text = likeEl.querySelector('#count')?.textContent?.trim() ?? '';
+    if (text === '') return 0;
+    const parsed = strFormatUtil.toPlayCountOrBulletChat(text);
+    return parsed >= 0 ? parsed : undefined;
+};
+
+/**
  * 获取评论列表
  * @returns {Promise<*[]>}
  */
@@ -370,14 +400,16 @@ const getCommentSectionList = async () => {
             const {dressUpId, collectionActId, decoratePic} = getDecorate(decorateEl, uid, userName)
             //楼中层内容
             const replies: any[] = [];
+            const topBodyEl = theOPEl.querySelector("#body");
             commentsData.push({
                 name: userName, userUrl, uid, level, dressUpId, collectionActId, decoratePic,
                 content: theOPContent,
                 atMembers: getAtMembers(theOPContentEl),
+                likeCount: getCommentLikeCount(topBodyEl),
                 replies,
                 el,
                 insertionPositionEl: theOPUserInfo,
-                explicitSubjectEl: theOPEl.querySelector("#body"),
+                explicitSubjectEl: topBodyEl,
                 contentsEl: theOPContentEl
             });
             //楼中层
@@ -421,6 +453,7 @@ const getCommentSectionList = async () => {
                     level,
                     content: inTheBuildingContent,
                     atMembers: getAtMembers(contentsEl),
+                    likeCount: getCommentLikeCount(inTheContentEl.querySelector('#body')),
                     el: inTheBuildingEl,
                     insertionPositionEl: inTheBuildingUserInfo,
                     explicitSubjectEl: inTheBuildingEl,
@@ -594,4 +627,4 @@ export default {
 }
 
 // 供 WebSocket 热测试通道验证列表项字段使用
-export {getCommentSectionList}
+export {getCommentSectionList, getCommentLikeCount}

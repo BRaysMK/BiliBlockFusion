@@ -8,6 +8,7 @@ import otherParameterFilterView from "./otherParameterFilterView.vue";
 import timeRangeMaskingView from "./shield/timeRangeMaskingView.vue";
 import highLevelRuleView from "./rule/highLevelRuleView.vue";
 import CombinationRuleView from "./glory/CombinationRuleView.vue";
+import CustomRuleView from "./rule/CustomRuleView.vue";
 import GloryLevelTabView from "./glory/GloryLevelTabView.vue";
 import FanCardLevelRestrictionsView from "./glory/FanCardLevelRestrictionsView.vue";
 import replProcessingView from "./replProcessingView.vue";
@@ -27,6 +28,7 @@ import blacklistManagementView from "./blacklistManagementView.vue";
     <el-tab-pane label="高级判定" lazy>
       <highLevelRuleView/>
       <CombinationRuleView/>
+      <CustomRuleView/>
     </el-tab-pane>
     <el-tab-pane label="直播等级" lazy>
       <GloryLevelTabView/>

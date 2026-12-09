@@ -295,8 +295,12 @@ export const asyncBlockVideoDesc = async (desc: string): Promise<void> => {
 /** 根据性别屏蔽，支持男、女、保密、不处理四种选项 */
 export const blockGender = (gender: string): BlockResult => {
     const val = localMKData.isGenderRadioVal();
-    const state = val === gender && val !== '不处理';
-    if (state) {
+    if (val === '不处理') return returnTempVal;
+    // 面板存的是「男性/女性」，B站接口返回的是「男/女」；不归一化则永远匹配不上
+    const genderMap: Record<string, string> = {男性: '男', 女性: '女', 男: '男', 女: '女', 保密: '保密'};
+    const normalizedVal = genderMap[val];
+    const normalizedGender = genderMap[gender];
+    if (normalizedVal !== undefined && normalizedVal === normalizedGender) {
         return {state: true, type: '性别屏蔽', matching: val}
     }
     return returnTempVal;
@@ -485,7 +489,8 @@ export const asyncBlockVideoCoinLikesRatioRate = async (coin: number, like: numb
 
 /** 根据用户等级过滤视频，支持最小等级和最大等级范围限制 */
 export const blockByLevelForVideo = (level: number): BlockResult => {
-    if (!level) return returnTempVal;
+    // 0 级是合法等级；只有负数（无数据）才跳过
+    if (typeof level !== 'number' || level < 0) return returnTempVal;
     if (isEnableMinimumUserLevelVideoGm()) {
         const min = getMinimumUserLevelVideoGm();
         if (level < min) {

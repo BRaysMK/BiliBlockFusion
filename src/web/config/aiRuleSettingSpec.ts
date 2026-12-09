@@ -214,6 +214,14 @@ export const AI_SETTING_SPECS: AiSettingSpec[] = [
         key: 'combination_rule_list_gm', label: '组合规则方案', type: 'combinationRules', default: [],
         description: '一个方案内所有规则都命中才算命中。每项 {"status":布尔,"name":字符串,"ruleList":[{"key":"videoTitle|videoTag|videoDesc","mode":"regex|precise","value":字符串}]}。视频标题/简介按正则匹配，视频tag 多个值用英文逗号分隔且需全部命中'
     },
+    {
+        key: 'custom_rule_list_gm', label: '高级自定义规则', type: 'customRules', default: [],
+        description: '可嵌套的 and/or/not 规则树。每项 {"status":布尔,"name":字符串,"scope":"video|comment","action":"block|allow|mark","label":"标记文案(可选)","root":节点}。节点 = {"kind":"condition","field":字段key,"op":"contains|regex|eq|neq|gt|lt|gte|lte|in","value":"字符串"} 或 {"kind":"group","logic":"and|or|not","children":[节点...]}。优先级 allow > block > mark；uid 白名单永远最高。不在字段表里的字段、不适用于该字段类型的操作符会被丢弃'
+    },
+    {
+        key: 'is_custom_rule_enabled_gm', label: '启用高级自定义规则', type: 'boolean', default: true,
+        description: '总开关。关闭后 custom_rule_list_gm 里的所有规则都不参与屏蔽'
+    },
 ];
 
 /**

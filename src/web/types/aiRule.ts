@@ -5,7 +5,8 @@ export type AiSettingType =
     | 'enum'
     | 'numberRange'
     | 'timeRanges'
-    | 'combinationRules';
+    | 'combinationRules'
+    | 'customRules';
 
 /** 规则键的值形态：普通列表 / 数字列表 / 组合匹配（多 tag 同时命中） */
 export type AiRuleValueType = 'string[]' | 'number[]' | 'string[][]';

@@ -4,9 +4,9 @@ import {eventEmitter} from "@/core/EventEmitter.ts";
 import {sendShieldLog} from "@/core/shieldLog.ts";
 import shielding, {
     asyncBlockByLevelForComment,
-    asyncBlockSeniorMemberOnly,
     asyncBlockUserUidAndName,
     blockCheckWhiteUserUid,
+    blockSeniorMemberOnly,
     blockUserUidAndName,
 } from "./main.ts";
 import type { BlockResult } from "@/types/shielding";
@@ -49,7 +49,8 @@ export const blockLiveRoomId = (liveRoomId: number | string): BlockResult => {
 const asyncBlockUserFanCard = async (fansMedal: string | null): Promise<BlockResult> => {
     if (fansMedal !== null) {
         if (ruleMatchingUtil.exactMatch(ruleKeyListData.getPreciseFanCardArr(), fansMedal)) {
-            return {state: true, type: '精确粉丝牌', matching: fansMedal}
+            // 必须 reject：调用方靠异常传递命中，返回对象会被 Promise 链当成成功
+            return Promise.reject({state: true, type: '精确粉丝牌', matching: fansMedal})
         }
     }
     return returnTempVal;
@@ -205,34 +206,36 @@ export default {
             roomId, gloryLevelSrc = null
         } = liveRoomContent;
         if (uid !== -1 && blockCheckWhiteUserUid(uid)) return;
-        asyncBlockSeniorMemberOnly(level)
-            .then(() => asyncBlockUserUidAndName(uid, name))
-            .then(() => asyncBlockByLevelForComment(level))
-            .then(() => asyncBlockUserFanCard(fansMedal))
-            .then(() => asyncBlockGloryLevel(roomId, gloryLevelSrc))
-            .then(() => asyncBlockFansLevel(fansMedal, fanBrandLevel))
-            .then(() => {
-                if (chatType === 'emoticon') {
-                    return Promise.reject({type: '中断'});
-                }
-            })
-            .then(() => blockLiveBarrage(content))
-            .catch(res => {
-                let {state, type, matching} = res;
-                if (type === '中断') return;
-                if (state) {
-                    el?.remove()
-                }
-                if (type) {
-                    sendShieldLog({
-                        source: "弹幕过滤",
-                        ruleType: type,
-                        matching,
-                        objectType: "直播弹幕",
-                        data: liveRoomContent
-                    })
-                }
-            })
+        // 必须 await 并显式 throw：原先链尾两个检查返回的是对象而非 reject，
+        // Promise 链把对象当成功值，.catch 永不触发，粉丝牌/直播弹幕规则因此全部失效。
+        (async () => {
+            const res = blockSeniorMemberOnly(level);
+            if (res.state) throw res;
+            await asyncBlockUserUidAndName(uid, name);
+            await asyncBlockByLevelForComment(level);
+            await asyncBlockUserFanCard(fansMedal);
+            await asyncBlockGloryLevel(roomId, gloryLevelSrc);
+            await asyncBlockFansLevel(fansMedal, fanBrandLevel);
+            if (chatType === 'emoticon') return;
+            const barrageRes = blockLiveBarrage(content);
+            if (barrageRes.state) throw barrageRes;
+        })().catch(res => {
+            let {state, type, matching} = res ?? {};
+            // 「仅看硬核会员」的保留命中也是 state=true，语义却是保留，删掉就是判定反了
+            if (type === '中断' || type === '保留硬核会员') return;
+            if (state) {
+                el?.remove()
+            }
+            if (type) {
+                sendShieldLog({
+                    source: "弹幕过滤",
+                    ruleType: type,
+                    matching,
+                    objectType: "直播弹幕",
+                    data: liveRoomContent
+                })
+            }
+        })
     },
     addLiveContentBlockButton, asyncBlockUserFanCard
 }

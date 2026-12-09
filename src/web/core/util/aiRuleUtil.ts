@@ -1,5 +1,11 @@
 import ruleKeyListData from "../../config/ruleKeyListData.ts";
 import {AI_RULE_DESCRIPTIONS, AI_SETTING_SPECS, resolveRuleValueType} from "../../config/aiRuleSettingSpec.ts";
+import {
+    CUSTOM_ACTIONS,
+    CUSTOM_FIELD_REGISTRY,
+    CUSTOM_OPERATORS,
+} from "../../config/customRuleFields.ts";
+import {normalizeCustomRuleList} from "../../config/customRuleValidate.ts";
 import type {
     AiRuleBackup,
     AiRuleChange,
@@ -85,6 +91,8 @@ const buildSettingValueHint = (spec: AiSettingSpec): string => {
             return '[{"status":true,"r":[开始毫秒,结束毫秒]}]';
         case 'combinationRules':
             return '[{"status":true,"name":"方案名","ruleList":[{"key":"videoTitle","mode":"regex","value":"..."}]}]';
+        case 'customRules':
+            return '规则树数组，字段见下方「自定义规则可用字段」表';
         default:
             return '';
     }
@@ -100,6 +108,51 @@ const buildSettingTable = (): string => {
         lines.push(`| \`${spec.key}\` | ${spec.label} | ${buildSettingValueHint(spec)} | ${spec.description}${reload} |`);
     }
     return lines.join('\n');
+};
+
+/**
+ * 自定义规则的字段 / 操作符表。
+ *
+ * 由注册表生成而非手写：UI 下拉、运行时校验、Prompt 三处共用同一份数据，
+ * 手写表格改一处忘两处就会让 AI 生成运行时不认的字段。
+ */
+const buildCustomRuleSection = (): string => {
+    const fieldLines = [
+        '| 字段 key | 名称 | 作用域 | 值类型 | 可用操作符 |',
+        '| --- | --- | --- | --- | --- |',
+    ];
+    for (const field of CUSTOM_FIELD_REGISTRY) {
+        const ops = CUSTOM_OPERATORS
+            .filter(operator => operator.types.includes(field.type))
+            .map(operator => operator.value)
+            .join(' / ');
+        const options = field.options !== undefined ? `（取值：${field.options.join(' / ')}）` : '';
+        fieldLines.push(
+            `| \`${field.key}\` | ${field.label}${options} | ${field.scope === 'video' ? '视频' : '评论'} | ${field.type} | ${ops} |`
+        );
+    }
+    const operatorLines = CUSTOM_OPERATORS.map(operator =>
+        `- \`${operator.value}\`：${operator.label}，适用于 ${operator.types.join(' / ')}`);
+    const actionLines = CUSTOM_ACTIONS.map(action => `- \`${action.value}\`：${action.label}`);
+    return [
+        '# 高级自定义规则（custom_rule_list_gm）',
+        '视频与评论可用的字段：',
+        fieldLines.join('\n'),
+        '',
+        '操作符：',
+        operatorLines.join('\n'),
+        '- 缺失字段一律视为不命中（`neq` 也不会命中），不要指望用 `!=` 匹配「没有这个字段」的内容。',
+        '- `in` 的 value 用英文逗号分隔多个候选值。',
+        '',
+        '动作：',
+        actionLines.join('\n'),
+        '- 冲突优先级：`allow` > `block` > `mark`（不是先到先得）；uid 白名单高于一切。',
+        '',
+        '示例：屏蔽标题含「营销」，或（tag 含「广告」且 UP 主粉丝数小于 1000）：',
+        '```json',
+        '{"version":1,"set":{"custom_rule_list_gm":[{"status":true,"name":"营销内容","scope":"video","action":"block","root":{"kind":"group","logic":"or","children":[{"kind":"condition","field":"videoTitle","op":"contains","value":"营销"},{"kind":"group","logic":"and","children":[{"kind":"condition","field":"tags","op":"contains","value":"广告"},{"kind":"condition","field":"follower","op":"lt","value":"1000"}]}]}}]}}',
+        '```',
+    ].join('\n');
 };
 
 /** 导出当前配置。规则只含非空项；设置只含与默认值不同的项，避免 Prompt 被默认值淹没 */
@@ -187,6 +240,8 @@ const buildPrompt = (options: BuildPromptOptions): string => {
         '',
         '## 设置键',
         buildSettingTable(),
+        '',
+        buildCustomRuleSection(),
         '',
         buildConstraintSection(),
         '',
@@ -514,6 +569,11 @@ const normalizeSettingValue = (
                 });
             }
             return {ok: true, value: plans};
+        }
+        case 'customRules': {
+            const result = normalizeCustomRuleList(rawValue);
+            if (!result.ok) return {ok: false, error: `${label} 校验失败：${result.error}`};
+            return {ok: true, value: result.value};
         }
         default:
             return {ok: false, error: `${label} 的类型未知。`};
